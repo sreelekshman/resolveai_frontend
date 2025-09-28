@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Box,
   Paper,
@@ -15,89 +15,122 @@ import {
   AppBar,
   Toolbar,
   IconButton,
-  Grid
+  Grid,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
+  List,
+  ListItem,
+  ListItemButton,
+  ListItemText
 } from '@mui/material';
 import {
   Send as SendIcon,
   Clear as ClearIcon,
   SmartToy as BotIcon,
   Person as PersonIcon,
-  Warning as WarningIcon
+  Warning as WarningIcon,
+  Login as LoginIcon,
+  List as ListIcon
 } from '@mui/icons-material';
+import axios from 'axios';
 
-const ComplaintChatBot = () => {
+const Chatbot = () => {
+  // State management
   const [messages, setMessages] = useState([]);
   const [inputText, setInputText] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [sessionId] = useState(() => `session_${Date.now()}`);
+  const [showAuthDialog, setShowAuthDialog] = useState(false);
+  const [authCredentials, setAuthCredentials] = useState({ email: '', password: '' });
+  const [showComplaintsDialog, setShowComplaintsDialog] = useState(false);
+  const [complaints, setComplaints] = useState([]);
+  const [threadId] = useState(() => `thread_${Date.now()}`);
+  const [jwtToken, setJwtToken] = useState(() => localStorage.getItem('token') || '');
 
-  const sendComplaint = async () => {
-    if (!inputText.trim()) return;
+  const messagesEndRef = useRef(null);
+
+  // LLM Response from Langgraph
+  const getLLMResponse = async (messageText) => {
+    try {
+        const threadId = sessionId; // Use sessionId as threadId
+        console.log('Sending message to LLM:', messageText, 'with threadId:', threadId);
+        const msg = { text: messageText };
+        const response = await axios.post('http://localhost:5000/api/llm-response', {
+            query: messageText,
+            threadId: threadId
+        }, {
+            headers: {
+          'Content-Type': 'application/json',
+          'Authorization': jwtToken
+            }
+        });
+
+        if (!response.statusText.includes('OK')) {
+            throw new Error(`HTTP error! status: ${response.status}`);
+        }
+
+        const result = response.data.response;
+        
+        // result is already a string, send it directly
+        console.log('LLM Response:', result);
+        return {content: result};
+    } catch (error) {
+        console.error('Error in bot message handler:', error);
+        return {content: `Error processing message: ${error.message}`};
+    }
+  };
+
+  const processMessage = async (userInput) => {
+    if (!userInput.trim()) return;
 
     const userMessage = {
       id: Date.now(),
       type: 'user',
-      text: inputText,
+      text: userInput,
       timestamp: new Date().toLocaleTimeString()
     };
 
     setMessages(prev => [...prev, userMessage]);
+    setInputText('');
     setIsLoading(true);
     setError(null);
 
     try {
-      const response = await fetch('http://localhost:5000/api/complaints/process', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('token')}`
+      // Get LLM response using LangGraph
+      const llmResponse = await getLLMResponse(userInput);
+      let finalResponse = llmResponse.content;
+      let messageType = 'bot';
+      let additionalData = null;
 
-        },
-        body: JSON.stringify({
-          complaintText: inputText
-        })
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      const data = await response.json();
-
-      try {
-        const response = await fetch(`http://localhost:5000/api/complaints`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${localStorage.getItem('token')}`
-          },
-          body: JSON.stringify({
-            title: data.processedComplaint.title,
-            description: data.processedComplaint.desc,
-            category: data.processedComplaint.category,
-            department: data.processedComplaint.department,
-            academic_department: data.processedComplaint.academic_department,
-            priority: data.processedComplaint.priority,
-            comments: data.processedComplaint.comments
-          })
-        });
-
-        if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
+      // Check for special response patterns from tools
+      if (finalResponse.includes('COMPLAINTS_BUTTONS:')) {
+        const complaintsData = JSON.parse(finalResponse.split('COMPLAINTS_BUTTONS:')[1]);
+        setComplaints(complaintsData);
+        setShowComplaintsDialog(true);
+        finalResponse = "Here are your complaints:";
+      } else if (finalResponse.includes('submitted successfully') && finalResponse.includes('with id')) {
+        // Extract complaint data from response if available
+        messageType = 'bot';
+      } else if (finalResponse.includes('User authenticated successfully')) {
+        // Update token when authentication is successful
+        const tokenMatch = finalResponse.match(/Token: (.+)/);
+        if (tokenMatch) {
+          setJwtToken(tokenMatch[1]);
         }
-      } catch (err) {
-        setError(err.message);
       }
-      
+
       const botMessage = {
         id: Date.now() + 1,
-        type: 'bot',
-        data: data,
+        type: messageType,
+        text: finalResponse,
+        data: additionalData,
         timestamp: new Date().toLocaleTimeString()
       };
 
       setMessages(prev => [...prev, botMessage]);
-      setInputText('');
     } catch (err) {
       setError(err.message);
       const errorMessage = {
@@ -112,10 +145,37 @@ const ComplaintChatBot = () => {
     }
   };
 
+  const handleAuth = async () => {
+    const authInput = `Please authenticate me with email: ${authCredentials.email} and password: ${authCredentials.password}`;
+
+    try {
+      const authResponse = await getLLMResponse(authInput);
+      const authMessage = {
+        id: Date.now(),
+        type: 'bot',
+        text: authResponse.content,
+        timestamp: new Date().toLocaleTimeString()
+      };
+
+      setMessages(prev => [...prev, authMessage]);
+      setShowAuthDialog(false);
+      setAuthCredentials({ email: '', password: '' });
+    } catch (err) {
+      const errorMessage = {
+        id: Date.now(),
+        type: 'error',
+        text: `Authentication error: ${err.message}`,
+        timestamp: new Date().toLocaleTimeString()
+      };
+      setMessages(prev => [...prev, errorMessage]);
+      setShowAuthDialog(false);
+    }
+  };
+
   const handleKeyPress = (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      sendComplaint();
+      processMessage(inputText);
     }
   };
 
@@ -124,6 +184,15 @@ const ComplaintChatBot = () => {
     setError(null);
   };
 
+  const scrollToBottom = () => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  };
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages]);
+
+  // Utility functions
   const getCategoryColor = (category) => {
     const colors = {
       'academic': 'primary',
@@ -134,22 +203,6 @@ const ComplaintChatBot = () => {
       'other': 'error'
     };
     return colors[category] || 'default';
-  };
-
-  const getDepartmentColor = (department) => {
-    const colors = {
-      'academic': 'primary',
-      'administration': 'secondary',
-      'hostel': 'success',
-      'technical': 'info',
-      'canteen': 'warning',
-      'security': 'error',
-      'management': 'default',
-      'emergency': 'default',
-      'housekeeping': 'default',
-      'other': 'default'
-    };
-    return colors[department] || 'default';
   };
 
   const getPriorityColor = (priority) => {
@@ -174,22 +227,6 @@ const ComplaintChatBot = () => {
     return categoryMap[category] || category;
   };
 
-  const formatDepartment = (department) => {
-    const departmentMap = {
-      'academic': '📚 Academic',
-      'administration': '🏢 Administration',
-      'hostel': '🏠 Hostel',
-      'technical': '🛠️ Technical',
-      'canteen': '🍽️ Canteen',
-      'security': '🔒 Security',
-      'management': '🗂️ Management',
-      'emergency': '🚑 Emergency',
-      'housekeeping': '🧹 Housekeeping',
-      'other': '📋 Other'
-    };
-    return departmentMap[department] || department;
-  };
-
   const formatPriority = (priority) => {
     const priorityMap = {
       'low': '🟢 Low',
@@ -201,14 +238,20 @@ const ComplaintChatBot = () => {
   };
 
   return (
-    <Container maxWidth="md" sx={{ height: '100vh', display: 'flex', flexDirection: 'column', p: 0 }}>
+    <Container maxWidth="md" sx={{ height: '100vh', display: 'flex', flexDirection: 'column' }}>
       {/* Header */}
-      <AppBar position="static" elevation={2}>
+      <AppBar position="static" sx={{ mb: 2 }}>
         <Toolbar>
           <BotIcon sx={{ mr: 2 }} />
-          <Typography variant="h6" component="div" sx={{ flexGrow: 1 }}>
-            Complaint Processing Assistant
+          <Typography variant="h6" sx={{ flexGrow: 1 }}>
+            ResolveAI - Complaint Assistant
           </Typography>
+          <IconButton color="inherit" onClick={() => setShowAuthDialog(true)}>
+            <LoginIcon />
+          </IconButton>
+          <IconButton color="inherit" onClick={() => processMessage('view my complaints')}>
+            <ListIcon />
+          </IconButton>
           <IconButton color="inherit" onClick={clearChat}>
             <ClearIcon />
           </IconButton>
@@ -216,133 +259,48 @@ const ComplaintChatBot = () => {
       </AppBar>
 
       {/* Messages Area */}
-      <Box sx={{ 
-        flex: 1, 
-        overflow: 'auto', 
-        p: 2, 
-        backgroundColor: 'grey.50',
-        display: 'flex',
-        flexDirection: 'column'
-      }}>
+      <Paper sx={{ flex: 1, p: 2, overflow: 'auto', mb: 2 }}>
         {messages.length === 0 && (
-          <Paper elevation={1} sx={{ p: 3, textAlign: 'center', mb: 2, backgroundColor: 'primary.light', color: 'primary.contrastText' }}>
-            <BotIcon sx={{ fontSize: 48, mb: 1 }} />
-            <Typography variant="h6" gutterBottom>
-              Welcome! I'm here to help process your complaints.
+          <Box sx={{ textAlign: 'center', py: 4 }}>
+            <BotIcon sx={{ fontSize: 48, color: 'primary.main', mb: 2 }} />
+            <Typography variant="h5" gutterBottom>
+              Welcome to ResolveAI!
             </Typography>
-            <Typography variant="body2">
-              Please describe your complaint and I'll analyze and categorize it for you.
+            <Typography color="textSecondary">
+              I'm your complaint management assistant. I can help you submit complaints, view existing ones, and more!
             </Typography>
-          </Paper>
+          </Box>
         )}
 
         {messages.map((message) => (
           <Box key={message.id} sx={{ mb: 2 }}>
             {message.type === 'user' && (
-              <Box sx={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'flex-start', gap: 1 }}>
-                <Paper elevation={2} sx={{ 
-                  p: 2, 
-                  maxWidth: '70%', 
-                  backgroundColor: 'primary.main',
-                  color: 'primary.contrastText',
-                  borderRadius: '18px 18px 4px 18px'
-                }}>
-                  <Box sx={{ display: 'flex', alignItems: 'center', mb: 1 }}>
-                    <PersonIcon sx={{ mr: 1, fontSize: 16 }} />
-                    <Typography variant="subtitle2">You</Typography>
-                  </Box>
-                  <Typography variant="body1">{message.text}</Typography>
-                  <Typography variant="caption" sx={{ opacity: 0.8, display: 'block', mt: 1 }}>
-                    {message.timestamp}
-                  </Typography>
-                </Paper>
+              <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <Card sx={{ maxWidth: '70%', bgcolor: 'primary.main', color: 'white' }}>
+                  <CardContent sx={{ py: 1 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', mb: 1 }}>
+                      <PersonIcon sx={{ fontSize: 16, mr: 1 }} />
+                      <Typography variant="caption">You</Typography>
+                    </Box>
+                    <Typography variant="body2">{message.text}</Typography>
+                    <Typography variant="caption" sx={{ opacity: 0.7 }}>
+                      {message.timestamp}
+                    </Typography>
+                  </CardContent>
+                </Card>
               </Box>
             )}
 
-            {message.type === 'bot' && (
-              <Box sx={{ display: 'flex', justifyContent: 'flex-start', alignItems: 'flex-start', gap: 1 }}>
-                <Card elevation={2} sx={{ maxWidth: '85%', borderRadius: '18px 18px 18px 4px' }}>
-                  <CardContent>
-                    <Box sx={{ display: 'flex', alignItems: 'center', mb: 2 }}>
-                      <BotIcon color="primary" sx={{ mr: 1 }} />
-                      <Typography variant="subtitle1" color="primary" fontWeight="bold">
-                        Analysis Complete
-                      </Typography>
+            {(message.type === 'bot' || (!message.type)) && (
+              <Box sx={{ display: 'flex', justifyContent: 'flex-start' }}>
+                <Card sx={{ maxWidth: '70%' }}>
+                  <CardContent sx={{ py: 1 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', mb: 1 }}>
+                      <BotIcon sx={{ fontSize: 16, mr: 1, color: 'primary.main' }} />
+                      <Typography variant="caption">ResolveAI</Typography>
                     </Box>
-
-                    <Box sx={{ mb: 2 }}>
-                      <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-                        📋 Title
-                      </Typography>
-                      <Typography variant="body1" fontWeight="medium">
-                        {message.data.processedComplaint.title}
-                      </Typography>
-                    </Box>
-
-                    <Divider sx={{ my: 2 }} />
-
-                    <Box sx={{ mb: 2 }}>
-                      <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-                        📝 Description
-                      </Typography>
-                      <Typography variant="body2">
-                        {message.data.processedComplaint.desc}
-                      </Typography>
-                    </Box>
-
-                    <Divider sx={{ my: 2 }} />
-
-                    <Grid container spacing={2} sx={{ mb: 2 }}>
-                      <Grid item xs={12} sm={6}>
-                        <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-                          🏷️ Category
-                        </Typography>
-                        <Chip 
-                          label={formatCategory(message.data.processedComplaint.category)}
-                          color={getCategoryColor(message.data.processedComplaint.category)}
-                          variant="outlined"
-                          size="small"
-                        />
-                      </Grid>
-
-                      <Grid item xs={12} sm={6}>
-                        <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-                          🏷️ Department
-                        </Typography>
-                        <Chip 
-                          label={formatDepartment(message.data.processedComplaint.department)}
-                          color={getDepartmentColor(message.data.processedComplaint.department)}
-                          variant="outlined"
-                          size="small"
-                        />
-                      </Grid>
-                      <Grid item xs={12} sm={6}>
-                        <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-                          ⚡ Priority
-                        </Typography>
-                        <Chip 
-                          label={formatPriority(message.data.processedComplaint.priority)}
-                          color={getPriorityColor(message.data.processedComplaint.priority)}
-                          variant="filled"
-                          size="small"
-                        />
-                      </Grid>
-                    </Grid>
-
-                    <Divider sx={{ my: 2 }} />
-
-                    <Box>
-                      <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-                        💡 Reviewer Notes
-                      </Typography>
-                      <Paper elevation={0} sx={{ p: 2, backgroundColor: 'grey.100', borderRadius: 1 }}>
-                        <Typography variant="body2" sx={{ fontStyle: 'italic' }}>
-                          {message.data.processedComplaint.comments}
-                        </Typography>
-                      </Paper>
-                    </Box>
-
-                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2 }}>
+                    <Typography variant="body2">{message.text}</Typography>
+                    <Typography variant="caption" color="textSecondary">
                       {message.timestamp}
                     </Typography>
                   </CardContent>
@@ -351,14 +309,14 @@ const ComplaintChatBot = () => {
             )}
 
             {message.type === 'error' && (
-              <Box sx={{ display: 'flex', justifyContent: 'flex-start' }}>
+              <Box sx={{ display: 'flex', justifyContent: 'center' }}>
                 <Alert 
                   severity="error" 
                   icon={<WarningIcon />}
                   sx={{ maxWidth: '70%' }}
                 >
                   <Typography variant="body2">{message.text}</Typography>
-                  <Typography variant="caption" sx={{ display: 'block', mt: 1 }}>
+                  <Typography variant="caption" color="textSecondary">
                     {message.timestamp}
                   </Typography>
                 </Alert>
@@ -368,43 +326,104 @@ const ComplaintChatBot = () => {
         ))}
 
         {isLoading && (
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, justifyContent: 'center', my: 2 }}>
-            <CircularProgress size={24} />
-            <Typography variant="body2" color="text.secondary" sx={{ fontStyle: 'italic' }}>
-              Processing your complaint...
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', py: 2 }}>
+            <CircularProgress size={20} sx={{ mr: 1 }} />
+            <Typography variant="body2" color="textSecondary">
+              Processing your request...
             </Typography>
           </Box>
         )}
-      </Box>
+
+        <div ref={messagesEndRef} />
+      </Paper>
 
       {/* Input Area */}
-      <Paper elevation={3} sx={{ p: 2, backgroundColor: 'background.paper' }}>
-        <Box sx={{ display: 'flex', gap: 2, alignItems: 'flex-end' }}>
-          <TextField
-            fullWidth
-            multiline
-            maxRows={4}
-            value={inputText}
-            onChange={(e) => setInputText(e.target.value)}
-            onKeyPress={handleKeyPress}
-            placeholder="Describe your complaint here..."
-            disabled={isLoading}
-            variant="outlined"
-            size="small"
-          />
-          <Button
-            onClick={sendComplaint}
-            disabled={isLoading || !inputText.trim()}
-            variant="contained"
-            endIcon={isLoading ? <CircularProgress size={16} /> : <SendIcon />}
-            sx={{ minWidth: 100, height: 'fit-content' }}
-          >
-            Send
-          </Button>
-        </Box>
+      <Paper sx={{ p: 2 }}>
+        <Grid container spacing={1} alignItems="center">
+          <Grid item xs>
+            <TextField
+              fullWidth
+              multiline
+              maxRows={4}
+              value={inputText}
+              onChange={(e) => setInputText(e.target.value)}
+              onKeyDown={handleKeyPress}
+              placeholder="Ask me anything about complaints..."
+              disabled={isLoading}
+              variant="outlined"
+              size="small"
+            />
+          </Grid>
+          <Grid item>
+            <Button
+              onClick={() => processMessage(inputText)}
+              disabled={isLoading || !inputText.trim()}
+              variant="contained"
+              endIcon={isLoading ? <CircularProgress size={16} /> : <SendIcon />}
+              sx={{ minWidth: 100, height: 'fit-content' }}
+            >
+              Send
+            </Button>
+          </Grid>
+        </Grid>
       </Paper>
+
+      {/* Auth Dialog */}
+      <Dialog open={showAuthDialog} onClose={() => setShowAuthDialog(false)}>
+        <DialogTitle>Authenticate with College Credentials</DialogTitle>
+        <DialogContent>
+          <TextField
+            autoFocus
+            margin="dense"
+            label="Email"
+            type="email"
+            fullWidth
+            variant="outlined"
+            value={authCredentials.email}
+            onChange={(e) => setAuthCredentials({ ...authCredentials, email: e.target.value })}
+          />
+          <TextField
+            margin="dense"
+            label="Password"
+            type="password"
+            fullWidth
+            variant="outlined"
+            value={authCredentials.password}
+            onChange={(e) => setAuthCredentials({ ...authCredentials, password: e.target.value })}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setShowAuthDialog(false)}>Cancel</Button>
+          <Button onClick={handleAuth} variant="contained">Login</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Complaints List Dialog */}
+      <Dialog 
+        open={showComplaintsDialog} 
+        onClose={() => setShowComplaintsDialog(false)}
+        maxWidth="md"
+        fullWidth
+      >
+        <DialogTitle>Your Complaints</DialogTitle>
+        <DialogContent>
+          <List>
+            {complaints.map((complaint) => (
+              <ListItem key={complaint.id} divider>
+                <ListItemText
+                  primary={complaint.title}
+                  secondary={`ID: ${complaint.id} | Status: ${complaint.status}`}
+                />
+              </ListItem>
+            ))}
+          </List>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setShowComplaintsDialog(false)}>Close</Button>
+        </DialogActions>
+      </Dialog>
     </Container>
   );
 };
 
-export default ComplaintChatBot;
+export default Chatbot;

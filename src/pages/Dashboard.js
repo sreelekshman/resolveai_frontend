@@ -114,12 +114,24 @@ const Dashboard = () => {
                       variant="outlined" 
                       color="secondary" 
                       fullWidth
-                      onClick={() => navigate('/submit-complaint')}
+                      onClick={() => navigate('/chatbot')}
                     >
-                      Submit New Complaint
+                      Use Chatbot
                     </Button>
                   )}
                 </Box>
+              </CardContent>
+            </Card>
+          </Grid>
+          <Grid item xs={12}>
+            <Card>
+              <CardContent>
+                <Typography variant="h6" gutterBottom>
+                  About ResolveAI
+                </Typography>
+                <Typography>
+                  ResolveAI is an AI-powered complaint management system designed to streamline the process of lodging, tracking, and resolving complaints within an organization. By leveraging advanced AI technologies, ResolveAI aims to enhance user experience, improve response times, and provide insightful analytics for better decision-making.
+                </Typography>
               </CardContent>
             </Card>
           </Grid>
