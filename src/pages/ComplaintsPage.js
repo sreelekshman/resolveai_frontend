@@ -143,11 +143,11 @@ const ComplaintsPage = () => {
     const token = localStorage.getItem('token');
     
     // Use the correct endpoint for status updates
-    const response = await axios.put(
-        `http://localhost:5000/api/complaints/${selectedComplaint._id}/status`,
+    const response = await axios.post(
+        `http://localhost:5000/api/complaints/status/${selectedComplaint._id}`,
         {
           status: formData.status,
-          assignedTo: formData.assignedTo // if you want to add assignment functionality
+          resolutionNote: formData.resolutionNote
         },
         { headers: { Authorization: `Bearer ${token}` } }
       );
@@ -166,6 +166,42 @@ const ComplaintsPage = () => {
       setUpdateLoading(false);
     }
   };
+
+  const handleForwardComplaint = async () => {
+    if (!formData.department) {
+      setError('Please select a department to forward the complaint to.');
+      return;
+    }
+    
+    setUpdateLoading(true);
+    try {
+      const token = localStorage.getItem('token');
+      const forwardData = {
+        department: formData.department,
+        academic_department: formData.department === "academic" ? formData.academic_department : null
+      };
+      
+      const response = await axios.patch(
+        `http://localhost:5000/api/complaints/${selectedComplaint._id}/forward`,
+        forwardData,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+
+      setComplaints(prev =>
+        prev.map(complaint =>
+          complaint._id === selectedComplaint._id ? response.data : complaint
+        )
+      );
+      setOpenDialog(false);
+      resetForm();
+    }
+    catch (error) {
+      console.error('Failed to forward complaint:', error);
+      setError(error?.response?.data?.message || 'Failed to forward complaint. Please check if the backend server is running.');
+    } finally {
+      setUpdateLoading(false);
+    }
+  }
 
   const handleDeleteComplaint = async (complaintId) => {
     if (!window.confirm('Are you sure you want to delete this complaint?')) return;
@@ -316,8 +352,21 @@ const ComplaintsPage = () => {
             </Grid>
           ) : (
             complaints.map((complaint) => (
-              <Grid item xs={12} md={6} lg={4} key={complaint._id}>
-                <Card sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+              <Grid item xs={12} md={6} lg={4} key={`complaint-${complaint._id}`}>
+                <Card 
+                  sx={{ 
+                    height: '100%', 
+                    display: 'flex', 
+                    flexDirection: 'column',
+                    cursor: 'pointer',
+                    '&:hover': {
+                      boxShadow: 4,
+                      transform: 'translateY(-2px)'
+                    },
+                    transition: 'all 0.2s ease-in-out'
+                  }}
+                  onClick={() => openViewDialog(complaint)}
+                >
                   <CardContent sx={{ flexGrow: 1 }}>
                     <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2 }}>
                       <Chip 
@@ -360,8 +409,8 @@ const ComplaintsPage = () => {
                       {complaint.description}
                     </Typography>
 
-                    {user?.role === 'staff' && (
-                      <Typography variant="caption" color="text.secondary">
+                    {(user?.role === 'staff' || user?.role === 'admin') && (
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
                         Submitted by: {complaint.submittedBy?.name || 'Unknown'}
                       </Typography>
                     )}
@@ -372,38 +421,6 @@ const ComplaintsPage = () => {
                       Created: {new Date(complaint.createdAt).toLocaleDateString()}
                     </Typography>
                   </CardContent>
-                  
-                  <Box sx={{ p: 1, display: 'flex', gap: 1 }}>
-                    <Button 
-                      size="small" 
-                      startIcon={<ViewIcon />}
-                      onClick={() => openViewDialog(complaint)}
-                    >
-                      View
-                    </Button>
-                    
-                    {(user?.role === 'staff' || user?.role === 'admin' ||
-                      (user?.role === 'student' && complaint.status === 'Pending')) && (
-                      <Button 
-                        size="small" 
-                        startIcon={<EditIcon />}
-                        onClick={() => openEditDialog(complaint)}
-                      >
-                        Edit
-                      </Button>
-                    )}
-                    
-                    {user?.role === 'student' && complaint.status === 'Pending' && (
-                      <Button 
-                        size="small" 
-                        color="error"
-                        startIcon={<DeleteIcon />}
-                        onClick={() => handleDeleteComplaint(complaint._id)}
-                      >
-                        Delete
-                      </Button>
-                    )}
-                  </Box>
                 </Card>
               </Grid>
             ))
@@ -433,116 +450,245 @@ const ComplaintsPage = () => {
         
         <DialogContent>
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, mt: 1 }}>
-            <TextField
-              label="Title"
-              fullWidth
-              value={formData.title}
-              onChange={(e) => setFormData(prev => ({ ...prev, title: e.target.value }))}
-              disabled={dialogMode === 'view'}
-              required
-            />
-            
-            <TextField
-              label="Description"
-              fullWidth
-              multiline
-              rows={4}
-              value={formData.description}
-              onChange={(e) => setFormData(prev => ({ ...prev, description: e.target.value }))}
-              disabled={dialogMode === 'view'}
-              required
-            />
-            
-            <FormControl fullWidth>
-              <InputLabel>Category</InputLabel>
-              <Select
-                value={formData.category}
-                onChange={(e) => setFormData(prev => ({ ...prev, category: e.target.value }))}
-                disabled={dialogMode === 'view'}
-                required
-              >
-                {categories.map(category => (
-                  <MenuItem key={category} value={category}>{category}</MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-
-            <FormControl fullWidth>
-              <InputLabel>Department</InputLabel>
-              <Select
-                value={formData.department || ''}
-                onChange={(e) => setFormData(prev => ({ ...prev, department: e.target.value }))}
-                disabled={dialogMode === 'view'}
-              >
-                {departments.map(dept => (
-                  <MenuItem key={dept} value={dept}>{dept}</MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-
-            {formData.department === 'academic' && (
-              <FormControl fullWidth>
-                <InputLabel>Academic Department</InputLabel>
-                <Select
-                  value={formData.academic_department || ''}
-                  onChange={(e) => setFormData(prev => ({ ...prev, academic_department: e.target.value }))}
+            {dialogMode === 'create' || dialogMode === 'edit' ? (
+              <>
+                <TextField
+                  label="Title"
+                  fullWidth
+                  value={formData.title}
+                  onChange={(e) => setFormData(prev => ({ ...prev, title: e.target.value }))}
                   disabled={dialogMode === 'view'}
-                >
-                  {academic_departments.map(dept => (
-                    <MenuItem key={dept} value={dept}>{dept}</MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-            )}
-            
-            <FormControl fullWidth>
-              <InputLabel>Priority</InputLabel>
-              <Select
-                value={formData.priority}
-                onChange={(e) => setFormData(prev => ({ ...prev, priority: e.target.value }))}
-                disabled={dialogMode === 'view'}
-              >
-                {priorities.map(priority => (
-                  <MenuItem key={priority} value={priority}>{priority}</MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-            
-            {(dialogMode === 'edit' && (user?.role === 'staff' || user?.role === 'admin')) && (
-              <FormControl fullWidth>
-                <InputLabel>Status</InputLabel>
-                <Select
-                  value={formData.status}
-                  onChange={(e) => setFormData(prev => ({ ...prev, status: e.target.value }))}
-                >
-                  {statuses.map(status => (
-                    <MenuItem key={status} value={status}>{status}</MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-            )}
-            
-            {dialogMode === 'view' && selectedComplaint && (
-              <Box>
-                <Typography variant="body2" color="text.secondary">
-                  Status: <Chip label={selectedComplaint.status} size="small" />
-                </Typography>
-                <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-                  Created: {new Date(selectedComplaint.createdAt).toLocaleString()}
-                </Typography>
-                {selectedComplaint.updatedAt !== selectedComplaint.createdAt && (
-                  <Typography variant="body2" color="text.secondary">
-                    Updated: {new Date(selectedComplaint.updatedAt).toLocaleString()}
-                  </Typography>
+                  required
+                />
+                
+                <TextField
+                  label="Description"
+                  fullWidth
+                  multiline
+                  rows={4}
+                  value={formData.description}
+                  onChange={(e) => setFormData(prev => ({ ...prev, description: e.target.value }))}
+                  disabled={dialogMode === 'view'}
+                  required
+                />
+                
+                <FormControl fullWidth>
+                  <InputLabel>Category</InputLabel>
+                  <Select
+                    value={formData.category}
+                    onChange={(e) => setFormData(prev => ({ ...prev, category: e.target.value }))}
+                    disabled={dialogMode === 'view'}
+                    required
+                  >
+                    {categories.map(category => (
+                      <MenuItem key={category} value={category}>{category}</MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+
+                <FormControl fullWidth>
+                  <InputLabel>Department</InputLabel>
+                  <Select
+                    value={formData.department || ''}
+                    onChange={(e) => setFormData(prev => ({ ...prev, department: e.target.value }))}
+                    disabled={dialogMode === 'view'}
+                  >
+                    {departments.map(dept => (
+                      <MenuItem key={dept} value={dept}>{dept}</MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+
+                {formData.department === 'academic' && (
+                  <FormControl fullWidth>
+                    <InputLabel>Academic Department</InputLabel>
+                    <Select
+                      value={formData.academic_department || ''}
+                      onChange={(e) => setFormData(prev => ({ ...prev, academic_department: e.target.value }))}
+                      disabled={dialogMode === 'view'}
+                    >
+                      {academic_departments.map(dept => (
+                        <MenuItem key={dept} value={dept}>{dept}</MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
                 )}
-              </Box>
+                
+                <FormControl fullWidth>
+                  <InputLabel>Priority</InputLabel>
+                  <Select
+                    value={formData.priority}
+                    onChange={(e) => setFormData(prev => ({ ...prev, priority: e.target.value }))}
+                    disabled={dialogMode === 'view'}
+                  >
+                    {priorities.map(priority => (
+                      <MenuItem key={priority} value={priority}>{priority}</MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+                
+                {(dialogMode === 'edit' && (user?.role === 'staff' || user?.role === 'admin')) && (
+                  <FormControl fullWidth>
+                    <InputLabel>Status</InputLabel>
+                    <Select
+                      value={formData.status}
+                      onChange={(e) => setFormData(prev => ({ ...prev, status: e.target.value }))}
+                    >
+                      {statuses.map(status => (
+                        <MenuItem key={status} value={status}>{status}</MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                )}
+              </>
+            ) : (
+              // View mode - display complaint details
+              selectedComplaint && (
+                <Box>
+                  <Typography variant="h5" gutterBottom>
+                    {selectedComplaint.title}
+                  </Typography>
+                  
+                  {(user?.role === 'staff' || user?.role === 'admin') && (
+                    <Typography variant="h6" color="primary" gutterBottom>
+                      Submitted by: {selectedComplaint.submittedBy?.name || 'Unknown'}
+                    </Typography>
+                  )}
+                  
+                  <Typography variant="body1" sx={{ mb: 3 }}>
+                    {selectedComplaint.description}
+                  </Typography>
+
+                  <Grid container spacing={2}>
+                    <Grid item xs={6}>
+                      <Typography variant="subtitle2" color="text.secondary">Category:</Typography>
+                      <Typography variant="body2">{selectedComplaint.category}</Typography>
+                    </Grid>
+                    <Grid item xs={6}>
+                      <Typography variant="subtitle2" color="text.secondary">Priority:</Typography>
+                      <Chip 
+                        label={selectedComplaint.priority} 
+                        color={getPriorityColor(selectedComplaint.priority)}
+                        size="small"
+                      />
+                    </Grid>
+                    <Grid item xs={6}>
+                      <Typography variant="subtitle2" color="text.secondary">Status:</Typography>
+                      <Chip 
+                        label={selectedComplaint.status} 
+                        color={getStatusColor(selectedComplaint.status)}
+                        size="small"
+                      />
+                    </Grid>
+                    <Grid item xs={6}>
+                      <Typography variant="subtitle2" color="text.secondary">Department:</Typography>
+                      <Typography variant="body2">{selectedComplaint.department || 'N/A'}</Typography>
+                    </Grid>
+                    {selectedComplaint.academic_department && (
+                      <Grid item xs={12}>
+                        <Typography variant="subtitle2" color="text.secondary">Academic Department:</Typography>
+                        <Typography variant="body2">{selectedComplaint.academic_department}</Typography>
+                      </Grid>
+                    )}
+                    <Grid item xs={6}>
+                      <Typography variant="subtitle2" color="text.secondary">Created:</Typography>
+                      <Typography variant="body2">{new Date(selectedComplaint.createdAt).toLocaleString()}</Typography>
+                    </Grid>
+                    {selectedComplaint.updatedAt !== selectedComplaint.createdAt && (
+                      <Grid item xs={6}>
+                        <Typography variant="subtitle2" color="text.secondary">Updated:</Typography>
+                        <Typography variant="body2">{new Date(selectedComplaint.updatedAt).toLocaleString()}</Typography>
+                      </Grid>
+                    )}
+                    {selectedComplaint.resolutionNote && (
+                      <Grid item xs={12}>
+                        <Typography variant="subtitle2" color="text.secondary">Resolution:</Typography>
+                        <Typography variant="body2">{selectedComplaint.resolutionNote}</Typography>
+                      </Grid>
+                    )}
+                  </Grid>
+
+                  {/* Action buttons for staff/admin */}
+                  {(user?.role === 'staff' || user?.role === 'admin') && (
+                    <Box sx={{ mt: 3, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <FormControl size="small" sx={{ minWidth: 200 }}>
+                        <InputLabel>Forward to Department</InputLabel>
+                        <Select
+                          value={formData.department || ''}
+                          onChange={(e) => setFormData(prev => ({ ...prev, department: e.target.value, academic_department: '' }))}
+                        >
+                          {departments.map(dept => (
+                            <MenuItem key={dept} value={dept}>{dept}</MenuItem>
+                          ))}
+                        </Select>
+                      </FormControl>
+
+                      {formData.department === 'academic' && (
+                        <FormControl size="small" sx={{ minWidth: 200 }}>
+                          <InputLabel>Academic Department</InputLabel>
+                          <Select
+                            value={formData.academic_department || ''}
+                            onChange={(e) => setFormData(prev => ({ ...prev, academic_department: e.target.value }))}
+                          >
+                            {academic_departments.map(dept => (
+                              <MenuItem key={dept} value={dept}>{dept}</MenuItem>
+                            ))}
+                          </Select>
+                        </FormControl>
+                      )}
+
+                      <Button 
+                        variant="outlined" 
+                        onClick={handleForwardComplaint}
+                        disabled={updateLoading || !formData.department}
+                        sx={{ alignSelf: 'flex-start' }}
+                      >
+                        {updateLoading ? <CircularProgress size={20} /> : 'Forward Complaint'}
+                      </Button>
+
+                      <FormControl size="small" sx={{ minWidth: 120 }}>
+                        <InputLabel>Change Status</InputLabel>
+                        <Select
+                          value={formData.status}
+                          onChange={(e) => setFormData(prev => ({ ...prev, status: e.target.value }))}
+                        >
+                          {statuses.map(status => (
+                            <MenuItem key={status} value={status}>{status}</MenuItem>
+                          ))}
+                        </Select>
+                      </FormControl>
+
+                      {formData.status === 'resolved' && (
+                        <TextField
+                          label="Resolution Details"
+                          fullWidth
+                          multiline
+                          rows={3}
+                          value={formData.resolutionNote || ''}
+                          onChange={(e) => setFormData(prev => ({ ...prev, resolutionNote: e.target.value }))}
+                          placeholder="Enter resolution details..."
+                        />
+                      )}
+
+                      <Button 
+                        variant="contained" 
+                        onClick={handleUpdateComplaint}
+                        disabled={updateLoading}
+                        sx={{ alignSelf: 'flex-start' }}
+                      >
+                        {updateLoading ? <CircularProgress size={20} /> : 'Update Complaint'}
+                      </Button>
+                    </Box>
+                  )}
+                </Box>
+              )
             )}
           </Box>
         </DialogContent>
         
         <DialogActions>
           <Button onClick={() => setOpenDialog(false)}>
-            Cancel
+            {dialogMode === 'view' ? 'Close' : 'Cancel'}
           </Button>
           {dialogMode === 'create' && (
             <Button 

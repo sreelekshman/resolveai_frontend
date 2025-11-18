@@ -38,37 +38,7 @@ const RegisterPage = () => {
   const [success, setSuccess] = useState('');
   const navigate = useNavigate();
 
-  const departments = [
-    'Administration',
-    'Hostel',
-    'Technical',
-    'Canteen',
-    'Security',
-    'Management',
-    'Emergency',
-    'Housekeeping',
-    'Additional Languages',
-    'Animation',
-    'Cinema and Television',
-    'Design',
-    'Economics',
-    'English',
-    'Journalism',
-    'Social Work',
-    'Sociology',
-    'Aquaculture',
-    'Botany',
-    'Environmental Studies',
-    'Chemistry',
-    'Computer Science',
-    'Mathematics',
-    'Physics',
-    'Psychology',
-    'Zoology',
-    'Commerce',
-    'Management',
-    'Physical Education'
-  ];
+  const departments = ['academic', 'administration', 'hostel', 'technical', 'canteen', 'security', 'management', 'emergency', 'housekeeping', "additional_languages", "animation", "cinema_and_television", "design", "economics", "english", "journalism", "social_work", "sociology", "aquaculture", "botany", "environmental_studies", "chemistry", "computer_science", "mathematics", "physics", "psychology", "zoology", "commerce", "management", "physical_education"  ];
 
   const roles = [
     { value: 'student', label: 'Student' },

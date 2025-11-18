@@ -116,7 +116,7 @@ const Dashboard = () => {
                       fullWidth
                       onClick={() => navigate('/chatbot')}
                     >
-                      Use Chatbot
+                      Submit a Complaint
                     </Button>
                   )}
                 </Box>
